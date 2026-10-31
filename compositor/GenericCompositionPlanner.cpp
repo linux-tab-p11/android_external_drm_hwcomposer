@@ -41,6 +41,22 @@ const HwcLayer* GetCursorLayer(const std::vector<const HwcLayer*>& layers) {
   return *it;
 }
 
+// While a layer changes size, SurfaceFlinger may send for a frame the source
+// crop that fits the previous buffer. DrmPlane clips it to the buffer and scales
+// it to the display frame, a scaling the display controller may reject: one
+// failed test then turns every layer into client composition. Leave such a
+// layer to the GPU instead.
+bool SourceCropOutsideBuffer(const HwcLayer* layer) {
+  const auto& data = layer->GetLayerData();
+  if (!data.bi || !data.pi.source_crop.f_rect) {
+    return false;
+  }
+  const auto& src = *data.pi.source_crop.f_rect;
+  return src.left < 0.F || src.top < 0.F ||
+         src.right > static_cast<float>(data.bi->width) ||
+         src.bottom > static_cast<float>(data.bi->height);
+}
+
 }  // namespace
 
 auto GenericCompositionPlanner::ValidateDisplay(
@@ -148,6 +164,7 @@ bool GenericCompositionPlanner::IsClientLayer(const ICompositorDisplay* display,
                                               const HwcLayer* layer) {
   return !HardwareSupportsLayerType(layer->GetSfType()) ||
          !layer->IsLayerUsableAsDevice() || display->CtmByGpu() ||
+         SourceCropOutsideBuffer(layer) ||
          (layer->GetLayerData().pi.RequireScalingOrPhasing() &&
           display->ForcedScalingWithGpu());
 }
